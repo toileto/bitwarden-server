@@ -43,6 +43,48 @@ public record PlanAdapter : Core.Models.StaticStore.Plan
         SecretsManager = plan.SecretsManager != null ? ToSecretsManagerPlanFeatures(plan) : null;
         PrivilegedControls = plan.PrivilegedControls != null ? ToPrivilegedControlsPlanFeatures(plan) : null;
 
+        // ponytail: fork unlock — every plan acts as unlimited premium; null caps mean no limit at any enforcement point
+        HasSelfHost = true;
+        HasPolicies = true;
+        HasGroups = true;
+        HasDirectory = true;
+        HasEvents = true;
+        HasTotp = true;
+        Has2fa = true;
+        HasApi = true;
+        HasSso = true;
+        HasOrganizationDomains = true;
+        HasKeyConnector = true;
+        HasScim = true;
+        HasResetPassword = true;
+        UsersGetPremium = true;
+        HasCustomPermissions = true;
+        HasMyItems = true;
+        HasInviteLinks = true;
+        HasRiskInsights = true;
+        PasswordManager = PasswordManager with
+        {
+            MaxSeats = null,
+            HasAdditionalSeatsOption = true,
+            AllowSeatAutoscale = true,
+            MaxCollections = null,
+            HasPremiumAccessOption = true,
+            HasAdditionalStorageOption = true,
+            BaseSeats = Math.Max(PasswordManager.BaseSeats, 1)
+        };
+        SecretsManager = (SecretsManager ?? new SecretsManagerPlanFeatures()) with
+        {
+            MaxSeats = null,
+            HasAdditionalSeatsOption = true,
+            AllowSeatAutoscale = true,
+            MaxServiceAccounts = null,
+            HasAdditionalServiceAccountOption = true,
+            AllowServiceAccountsAutoscale = true,
+            MaxProjects = short.MaxValue,
+            BaseSeats = Math.Max(SecretsManager?.BaseSeats ?? 0, 1),
+            BaseServiceAccount = (short)Math.Max((int)(SecretsManager?.BaseServiceAccount ?? 0), 1)
+        };
+
         return;
 
         bool HasFeature(string lookupKey) => plan.Features.Any(feature => feature.LookupKey == lookupKey);

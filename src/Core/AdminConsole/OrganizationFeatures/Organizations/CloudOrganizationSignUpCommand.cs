@@ -39,7 +39,6 @@ public interface ICloudOrganizationSignUpCommand
 
 public class CloudOrganizationSignUpCommand(
     IOrganizationUserRepository organizationUserRepository,
-    IOrganizationBillingService organizationBillingService,
     IStripePaymentService paymentService,
     IOrganizationRepository organizationRepository,
     IOrganizationApiKeyRepository organizationApiKeyRepository,
@@ -50,8 +49,6 @@ public class CloudOrganizationSignUpCommand(
     IDeviceRepository deviceRepository,
     IPricingClient pricingClient,
     IPolicyRequirementQuery policyRequirementQuery,
-    ICreateOrganizationSubscriptionCommand createOrganizationSubscriptionCommand,
-    IGlobalSettings globalSettings,
     IFeatureService featureService
 ) : ICloudOrganizationSignUpCommand
 {
@@ -84,12 +81,9 @@ public class CloudOrganizationSignUpCommand(
 
         var organization = CreateOrganization(signup, plan);
 
-        if (signup.UseSecretsManager)
-        {
-            organization.SmSeats = plan.SecretsManager.BaseSeats + signup.AdditionalSmSeats.GetValueOrDefault();
-            organization.SmServiceAccounts = plan.SecretsManager.BaseServiceAccount +
-                                             signup.AdditionalServiceAccounts.GetValueOrDefault();
-        }
+        // ponytail: fork unlock — unlimited member/SM seats, no Stripe checkout on signup
+        organization.SmSeats = null;
+        organization.SmServiceAccounts = null;
 
         if (plan.Type == PlanType.Free && !signup.IsFromProvider)
         {
@@ -100,27 +94,9 @@ public class CloudOrganizationSignUpCommand(
                 throw new BadRequestException(new FreeOrgAdminLimitError().Message);
             }
         }
-        else if (plan.Type != PlanType.Free)
-        {
-            var sale = OrganizationSale.From(organization, signup);
-
-            // PAM purchase provision through the new subscription command (flagged);
-            // every other paid signup stays on the legacy Finalize until that path is migrated.
-            var usePrivilegedControls = signup.UsePrivilegedControls &&
-                                        featureService.IsEnabled(FeatureFlagKeys.PM39883_Pam_Billing_Support);
-            if (usePrivilegedControls)
-            {
-                var purchase = BuildPrivilegedControlsPurchase(sale, signup);
-                await createOrganizationSubscriptionCommand.Run(organization, purchase);
-            }
-            else
-            {
-                await organizationBillingService.Finalize(sale);
-            }
-        }
 
         var ownerId = signup.IsFromProvider ? default : signup.Owner.Id;
-        var returnValue = await SignUpAsync(organization, ownerId, signup.OwnerKey, signup.CollectionName, true);
+        var returnValue = await SignUpAsync(organization, ownerId, signup.OwnerKey, signup.CollectionName, false);
         return new SignUpOrganizationResponse(returnValue.organization, returnValue.organizationUser);
     }
 
@@ -134,9 +110,9 @@ public class CloudOrganizationSignUpCommand(
             BillingEmail = signup.BillingEmail,
             BusinessName = signup.BusinessName,
             PlanType = plan!.Type,
-            Seats = (short)(plan.PasswordManager.BaseSeats + signup.AdditionalSeats),
+            Seats = null,
             MaxCollections = plan.PasswordManager.MaxCollections,
-            MaxStorageGb = (short)(plan.PasswordManager.BaseStorageGb + signup.AdditionalStorageGb),
+            MaxStorageGb = null,
             UsePolicies = plan.HasPolicies,
             UseMyItems = plan.HasMyItems,
             UseInviteLinks = plan.HasInviteLinks,
@@ -164,7 +140,8 @@ public class CloudOrganizationSignUpCommand(
             RevisionDate = DateTime.UtcNow,
             Status = OrganizationStatusType.Created,
             UsePasswordManager = true,
-            UseSecretsManager = signup.UseSecretsManager,
+            UseSecretsManager = true,
+            UsePam = true,
             UseOrganizationDomains = plan.HasOrganizationDomains,
         };
         return organization;
@@ -251,44 +228,6 @@ public class CloudOrganizationSignUpCommand(
                            upgrade.AdditionalSmSeats > plan.SecretsManager.MaxAdditionalSeats.Value:
                 throw new BadRequestException(new PlanMaxAdditionalUsersExceededError(plan.SecretsManager.MaxAdditionalSeats.GetValueOrDefault(0)).Message);
         }
-    }
-
-    private OrganizationSubscriptionCreation BuildPrivilegedControlsPurchase(
-        OrganizationSale sale, OrganizationSignup signup)
-    {
-        var passwordManager = sale.SubscriptionSetup.PasswordManagerOptions;
-        var secretsManager = sale.SubscriptionSetup.SecretsManagerOptions;
-
-        return new OrganizationSubscriptionCreation
-        {
-            PlanType = signup.Plan,
-            PasswordManager = new OrganizationSubscriptionCreation.PasswordManagerPurchase
-            {
-                Seats = passwordManager.Seats,
-                Storage = passwordManager.Storage,
-                PremiumAccess = passwordManager.PremiumAccess ?? false
-            },
-            SecretsManager = secretsManager == null
-                ? null
-                : new OrganizationSubscriptionCreation.SecretsManagerPurchase
-                {
-                    Seats = secretsManager.Seats,
-                    ServiceAccounts = secretsManager.ServiceAccounts
-                },
-            PrivilegedControls = new OrganizationSubscriptionCreation.PrivilegedControlsPurchase
-            {
-                Seats = signup.PamSeats!.Value
-            },
-            CustomerSetup = sale.CustomerSetup,
-            IsFromSecretsManagerTrial = signup.IsFromSecretsManagerTrial,
-            Trial = new OrganizationSubscriptionCreation.TrialSetup
-            {
-                Length = signup.SkipTrial ? 0 : signup.TrialLength,
-                InitiationPath = signup.InitiationPath
-            },
-            Owner = signup.Owner,
-            CloudRegion = globalSettings.BaseServiceUri.CloudRegion
-        };
     }
 
     private static void ValidatePrivilegedControlsSeats(Plan plan, OrganizationSignup signup)

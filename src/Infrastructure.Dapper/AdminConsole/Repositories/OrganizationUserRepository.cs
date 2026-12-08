@@ -51,17 +51,10 @@ public class OrganizationUserRepository : Repository<OrganizationUser, Guid>, IO
         }
     }
 
-    public async Task<int> GetCountByFreeOrganizationAdminUserAsync(Guid userId)
+    public Task<int> GetCountByFreeOrganizationAdminUserAsync(Guid userId)
     {
-        using (var connection = new SqlConnection(ConnectionString))
-        {
-            var results = await connection.ExecuteScalarAsync<int>(
-                "[dbo].[OrganizationUser_ReadCountByFreeOrganizationAdminUser]",
-                new { UserId = userId },
-                commandType: CommandType.StoredProcedure);
-
-            return results;
-        }
+        // ponytail: fork unlock — free-org-admin limit disabled
+        return Task.FromResult(0);
     }
 
     public async Task<int> GetCountByOnlyOwnerAsync(Guid userId)

@@ -259,10 +259,10 @@ public class OrganizationUserRepository : Repository<Core.Entities.OrganizationU
         }
     }
 
-    public async Task<int> GetCountByFreeOrganizationAdminUserAsync(Guid userId)
+    public Task<int> GetCountByFreeOrganizationAdminUserAsync(Guid userId)
     {
-        var query = new OrganizationUserReadCountByFreeOrganizationAdminUserQuery(userId);
-        return await GetCountFromQuery(query);
+        // ponytail: fork unlock — free-org-admin limit disabled
+        return Task.FromResult(0);
     }
 
     public async Task<int> GetCountByOnlyOwnerAsync(Guid userId)
