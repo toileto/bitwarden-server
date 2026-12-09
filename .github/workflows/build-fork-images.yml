@@ -6,6 +6,7 @@ name: Build Fork Images
 on:
   push:
     branches:
+      - "main"
       - "feature/remove-limits"
   workflow_dispatch:
     inputs:
