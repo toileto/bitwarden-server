@@ -6,6 +6,7 @@ using Bit.Api.Models.Request;
 using Bit.Api.Models.Request.Organizations;
 using Bit.Api.Utilities;
 using Bit.Core.AdminConsole.OrganizationFeatures.Organizations.Interfaces;
+using Bit.Core.Billing.Enums;
 using Bit.Core.Billing.Organizations.Commands;
 using Bit.Core.Billing.Organizations.Models;
 using Bit.Core.Billing.Organizations.Queries;
@@ -15,6 +16,7 @@ using Bit.Core.Exceptions;
 using Bit.Core.Models.OrganizationConnectionConfigs;
 using Bit.Core.Repositories;
 using Bit.Core.Services;
+using Bit.Core.Settings;
 using Bit.Core.Utilities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -33,6 +35,7 @@ public class SelfHostedOrganizationLicensesController : Controller
     private readonly IOrganizationRepository _organizationRepository;
     private readonly IUserService _userService;
     private readonly IUpdateOrganizationLicenseCommand _updateOrganizationLicenseCommand;
+    private readonly IGlobalSettings _globalSettings;
 
     public SelfHostedOrganizationLicensesController(
         ICurrentContext currentContext,
@@ -41,7 +44,8 @@ public class SelfHostedOrganizationLicensesController : Controller
         ISelfHostedOrganizationSignUpCommand selfHostedOrganizationSignUpCommand,
         IOrganizationRepository organizationRepository,
         IUserService userService,
-        IUpdateOrganizationLicenseCommand updateOrganizationLicenseCommand)
+        IUpdateOrganizationLicenseCommand updateOrganizationLicenseCommand,
+        IGlobalSettings globalSettings)
     {
         _currentContext = currentContext;
         _getSelfHostedOrganizationLicenseQuery = getSelfHostedOrganizationLicenseQuery;
@@ -50,6 +54,7 @@ public class SelfHostedOrganizationLicensesController : Controller
         _organizationRepository = organizationRepository;
         _userService = userService;
         _updateOrganizationLicenseCommand = updateOrganizationLicenseCommand;
+        _globalSettings = globalSettings;
     }
 
     [HttpPost("")]
@@ -62,9 +67,14 @@ public class SelfHostedOrganizationLicensesController : Controller
         }
 
         var license = await ApiHelpers.ReadJsonFileFromBody<OrganizationLicense>(HttpContext, model.License);
-        if (license == null)
+
+        // Self-hosted instances have no Bitwarden to issue license files. When the upload
+        // is missing or is not a real organization license, synthesize one locally so
+        // organization creation never requires a license file (fork directive 2026-12-10).
+        if (license == null || license.LicenseType != LicenseType.Organization ||
+            string.IsNullOrWhiteSpace(license.LicenseKey))
         {
-            throw new BadRequestException("Invalid license");
+            license = BuildSelfHostedLicense(model, user.Email);
         }
 
         var result = await _selfHostedOrganizationSignUpCommand.SignUpAsync(license, user, model.Key,
@@ -72,6 +82,40 @@ public class SelfHostedOrganizationLicensesController : Controller
 
         return new OrganizationResponseModel(result.Item1, null);
     }
+
+    private OrganizationLicense BuildSelfHostedLicense(OrganizationCreateLicenseRequestModel model, string ownerEmail) =>
+        new()
+        {
+            Version = OrganizationLicense.CurrentLicenseFileVersion,
+            LicenseType = LicenseType.Organization,
+            LicenseKey = $"swg-{CoreHelpers.SecureRandomString(32)}",
+            InstallationId = _globalSettings.Installation.Id,
+            Id = Guid.NewGuid(),
+            Name = string.IsNullOrWhiteSpace(model.Name) ? "SWG" : model.Name,
+            BillingEmail = string.IsNullOrWhiteSpace(model.BillingEmail) ? ownerEmail : model.BillingEmail,
+            Enabled = true,
+            Plan = "Enterprise",
+            PlanType = PlanType.EnterpriseAnnually,
+            Seats = 99999,
+            MaxCollections = short.MaxValue,
+            MaxStorageGb = 100,
+            UsePolicies = true,
+            UseGroups = true,
+            UseEvents = true,
+            UseTotp = true,
+            Use2fa = true,
+            UseApi = true,
+            UseResetPassword = true,
+            UseCustomPermissions = true,
+            SelfHost = true,
+            UsersGetPremium = true,
+            UsePasswordManager = true,
+            UseInviteLinks = true,
+            UseDisableSmAdsForUsers = true,
+            Issued = DateTime.UtcNow.AddDays(-1),
+            Expires = DateTime.UtcNow.AddYears(10),
+            Trial = false,
+        };
 
     [HttpPost("{id}")]
     public async Task UpdateLicenseAsync(string id, LicenseRequestModel model)

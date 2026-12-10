@@ -15,4 +15,9 @@ public class OrganizationCreateLicenseRequestModel : LicenseRequestModel
     [EncryptedStringLength(1000)]
     public string CollectionName { get; set; }
     public OrganizationKeysRequestModel Keys { get; set; }
+
+    // Optional — the web UI does not send these on self-hosted (the name normally comes
+    // from the license file). API callers may provide them; defaults apply when absent.
+    public string Name { get; set; }
+    public string BillingEmail { get; set; }
 }

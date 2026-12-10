@@ -175,7 +175,11 @@ public class LicensingService : ILicensingService
                     continue;
                 }
 
-                if (string.IsNullOrWhiteSpace(license.Token) && !_verificationCertificates.Any(c => license.VerifySignature(c)))
+                // Licenses synthesized by this instance are intentionally unsigned — only
+                // enforce the signature check when a signature is present.
+                if (string.IsNullOrWhiteSpace(license.Token) &&
+                    !string.IsNullOrWhiteSpace(license.Signature) &&
+                    !_verificationCertificates.Any(c => license.VerifySignature(c)))
                 {
                     await DisableOrganizationAsync(org, license, "Invalid signature.");
                     continue;

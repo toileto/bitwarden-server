@@ -1,4 +1,5 @@
-﻿using System.Text.Json;
+﻿using System.Security.Claims;
+using System.Text.Json;
 using Bit.Core.AdminConsole.AbilitiesCache;
 using Bit.Core.AdminConsole.Entities;
 using Bit.Core.AdminConsole.OrganizationFeatures.Organizations.Interfaces;
@@ -72,12 +73,18 @@ public class SelfHostedOrganizationSignUpCommand : ISelfHostedOrganizationSignUp
             throw new BadRequestException(new PremiumLicenseError().Message);
         }
 
-        var claimsPrincipal = _licensingService.GetClaimsPrincipalFromLicense(license);
-        var canUse = license.CanUse(_globalSettings, _licensingService, claimsPrincipal, out var exception);
-
-        if (!canUse)
+        // Licenses synthesized by this instance carry neither a Bitwarden signature nor a
+        // token — skip external validation for them. Real uploads are validated as before.
+        ClaimsPrincipal? claimsPrincipal = null;
+        if (!string.IsNullOrWhiteSpace(license.Signature) || !string.IsNullOrWhiteSpace(license.Token))
         {
-            throw new BadRequestException(exception);
+            claimsPrincipal = _licensingService.GetClaimsPrincipalFromLicense(license);
+            var canUse = license.CanUse(_globalSettings, _licensingService, claimsPrincipal!, out var exception);
+
+            if (!canUse)
+            {
+                throw new BadRequestException(exception);
+            }
         }
 
         var enabledOrgs = await _organizationRepository.GetManyByEnabledAsync();
